@@ -139,6 +139,7 @@
     return '';
   })();
   var RELAY_CHECKED = false;
+  var RELAY_OFF = false;
 
   function q(url, ms) {
     var ctrl = new AbortController();
@@ -264,7 +265,7 @@
         if (!okCount) {
           s.fail++;
           // le relais local ne répond pas : on repasse en direct
-          if (RELAY && lastErr && (lastErr.name === 'TypeError' || lastErr.status === 404)) RELAY = '';
+          if (RELAY && lastErr && (lastErr.name === 'TypeError' || lastErr.status === 404)) { RELAY = ''; RELAY_OFF = true; }
           var quota = lastErr && (lastErr.quota || lastErr.status === 429);
           if (quota) s.rest = now() + s.restMs;
           errors.push(lastErr || new Error(s.label + ' injoignable'));
@@ -949,9 +950,16 @@
   function detectRelay() {
     if (RELAY || RELAY_CHECKED) return Promise.resolve();
     RELAY_CHECKED = true;
-    return fetch('/api/point/' + state.center.lat.toFixed(2) + '/' + state.center.lon.toFixed(2) + '/10', { method: 'GET' })
-      .then(function (r) { if (r.ok || r.status === 429) RELAY = location.origin; })
-      .catch(function () {});
+    // le site peut être dans un sous-dossier (github.io/mon-site/) : on part de son adresse
+    var base = location.href.split('?')[0].split('#')[0].replace(/[^/]*$/, '');
+    var url = base + 'api/point/' + state.center.lat.toFixed(2) + '/' + state.center.lon.toFixed(2) + '/10';
+    return fetch(url, { method: 'GET' })
+      .then(function (r) {
+        if (r.ok || r.status === 429) { RELAY = base.replace(/\/$/, ''); return; }
+        // pas de relais ici : on n'insiste plus, on interroge les services en direct
+        RELAY_OFF = true;
+      })
+      .catch(function () { RELAY_OFF = true; });
   }
 
   map.on('load', function () {
