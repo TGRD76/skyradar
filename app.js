@@ -985,18 +985,25 @@
   function detectRelay() {
     if (RELAY || RELAY_CHECKED) return Promise.resolve();
     RELAY_CHECKED = true;
-    // le site peut être dans un sous-dossier (github.io/mon-site/) : on part de son adresse
     var base = location.href.split('?')[0].split('#')[0].replace(/[^/]*$/, '').replace(/\/$/, '');
-    var probe = '/point/' + state.center.lat.toFixed(2) + '/' + state.center.lon.toFixed(2) + '/10';
-    function tryApi() { return fetch(base + '/api' + probe).then(function (r) { return r.status; }).catch(function () { return 0; }); }
-    function tryPlain() { return fetch(base + probe).then(function (r) { return r.status; }).catch(function () { return 0; }); }
-    return tryApi().then(function (st) {
-      if (st === 200 || st === 429) { RELAY = base; RELAY_HAS_API = true; return; }
-      return tryPlain().then(function (st2) {
-        if (st2 === 200 || st2 === 429) { RELAY = base; RELAY_HAS_API = false; return; }
-        RELAY_OFF = true; // aucun relais : on interroge les services en direct
-      });
-    });
+    var p = '/point/' + state.center.lat.toFixed(2) + '/' + state.center.lon.toFixed(2) + '/10';
+    // les adresses possibles du relais, dans l'ordre où on les essaie
+    var tries = [
+      { base: base, pre: '' },            // Netlify : /point/... à la racine du site
+      { base: base, pre: '/api' },        // Cloudflare : /api/point/...
+      { base: base + '/.netlify/functions/relay', pre: '' } // Netlify : chemin complet de la fonction
+    ];
+    var i = 0;
+    function step() {
+      if (i >= tries.length) { RELAY_OFF = true; return; }
+      var t = tries[i++];
+      return fetch(t.base + t.pre + p).then(function (r) {
+        // 404 = pas ce chemin ; 200/429 = c'est le relais (429 = source en quota)
+        if (r.ok || r.status === 429) { RELAY = t.base; RELAY_HAS_API = t.pre === '/api'; return; }
+        return step();
+      }).catch(function () { return step(); });
+    }
+    return step();
   }
 
   map.on('load', function () {
