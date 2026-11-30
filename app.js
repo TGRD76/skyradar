@@ -139,6 +139,11 @@
     return '';
   })();
   var RELAY_CHECKED = false;
+  var RELAY_HAS_API = null; // le relais attend-il /api/... ? (Cloudflare oui, Netlify non)
+  function relayUrl(route, qs) {
+    var pre = RELAY_HAS_API === false ? '' : '/api';
+    return RELAY + pre + '/' + route + (qs || '');
+  }
   var RELAY_OFF = false;
 
   function q(url, ms) {
@@ -156,7 +161,7 @@
   }
 
   function apiPoint(lat, lon, nm) {
-    if (RELAY) return RELAY + '/api/point/' + lat + '/' + lon + '/' + nm;
+    if (RELAY) return relayUrl('point/' + lat + '/' + lon + '/' + nm);
     return 'https://api.adsb.lol/v2/point/' + lat + '/' + lon + '/' + nm;
   }
 
@@ -184,20 +189,20 @@
   }
   // ADSB.fi (même format)
   function srcAdsbFi(center, nm) {
-    var u = RELAY ? RELAY + '/api/fi/' + center.lat.toFixed(4) + '/' + center.lon.toFixed(4) + '/' + nm
+    var u = RELAY ? relayUrl('fi/' + center.lat.toFixed(4) + '/' + center.lon.toFixed(4) + '/' + nm)
       : 'https://opendata.adsb.fi/api/v2/lat/' + center.lat.toFixed(4) + '/lon/' + center.lon.toFixed(4) + '/dist/' + nm;
     return q(u).then(function (j) { return readAdsbAc(j.aircraft || j.ac || [], center); });
   }
   // ADSB.fi via un proxy CORS public (l'API directe n'envoie pas d'en-tête CORS)
   function srcAdsbFiProxy(center, nm) {
-    var u = RELAY ? RELAY + '/api/fi/' + center.lat.toFixed(4) + '/' + center.lon.toFixed(4) + '/' + nm
+    var u = RELAY ? relayUrl('fi/' + center.lat.toFixed(4) + '/' + center.lon.toFixed(4) + '/' + nm)
       : 'https://api.codetabs.com/v1/proxy?quest=' + encodeURIComponent(
           'https://opendata.adsb.fi/api/v2/lat/' + center.lat.toFixed(4) + '/lon/' + center.lon.toFixed(4) + '/dist/' + nm);
     return q(u, 14000).then(function (j) { return readAdsbAc(j.aircraft || j.ac || [], center); });
   }
   // Airplanes.live (même format que ADSB.lol)
   function srcAirplanes(center, nm) {
-    var u = RELAY ? RELAY + '/api/alive/' + center.lat.toFixed(4) + '/' + center.lon.toFixed(4) + '/' + nm
+    var u = RELAY ? relayUrl('alive/' + center.lat.toFixed(4) + '/' + center.lon.toFixed(4) + '/' + nm)
       : 'https://api.airplanes.live/v2/point/' + center.lat.toFixed(4) + '/' + center.lon.toFixed(4) + '/' + nm;
     return q(u).then(function (j) { return readAdsbAc(j.ac || [], center); });
   }
@@ -207,7 +212,7 @@
     var dLon = radiusKm / (111 * Math.max(0.2, Math.cos(toRad(center.lat))));
     var qs = '?lamin=' + (center.lat - dLat).toFixed(3) + '&lomin=' + (center.lon - dLon).toFixed(3) +
       '&lamax=' + (center.lat + dLat).toFixed(3) + '&lomax=' + (center.lon + dLon).toFixed(3);
-    var u = RELAY ? RELAY + '/api/states' + qs : 'https://opensky-network.org/api/states/all' + qs;
+    var u = RELAY ? relayUrl('states', qs) : 'https://opensky-network.org/api/states/all' + qs;
     return q(u, 14000).then(function (j) {
       var out = [];
       (j.states || []).forEach(function (s) {
@@ -437,7 +442,20 @@
 
   function addLayers() {
     map.addSource('circle', { type: 'geojson', data: circleGeo() });
-    map.on('styleimagemissing', function (e) { if (!map.hasImage(e.id)) map.addImage(e.id, { width: 1, height: 1, data: new Uint8Array(4) }); });
+    // le style demande « circle-11 » alors que le sprite contient « circle_11 » :
+    // on dessine un petit point gris à la place (sinon MapLibre avertit à chaque tuile)
+    map.on('styleimagemissing', function (e) {
+      if (map.hasImage(e.id)) return;
+      var size = 22;
+      var c = document.createElement('canvas');
+      c.width = c.height = size;
+      var g = c.getContext('2d');
+      g.fillStyle = '#8d959d';
+      g.beginPath();
+      g.arc(size / 2, size / 2, size / 2 - 3, 0, Math.PI * 2);
+      g.fill();
+      map.addImage(e.id, { width: size, height: size, data: g.getImageData(0, 0, size, size).data }, { pixelRatio: 1 });
+    });
     map.addLayer({
       id: 'circle-line', type: 'line', source: 'circle',
       paint: { 'line-color': 'rgba(255,255,255,.20)', 'line-width': 1, 'line-dasharray': [2, 3] }
@@ -699,11 +717,11 @@
     box.innerHTML = '<span class="ph-txt">Recherche d\'une photo…</span>';
     var path = p.reg ? 'reg/' + p.reg : (p.id ? 'hex/' + p.id : '');
     if (!path) { photoCache[key] = null; paintPhoto(box, null, p); return; }
-    var url = RELAY ? RELAY + '/api/photo/' + path : 'https://api.planespotters.net/pub/photos/' + path;
+    var url = RELAY ? relayUrl('photo/' + path) : 'https://api.planespotters.net/pub/photos/' + path;
     q(url, 9000).then(function (j) {
       var ph = (j.photos || [])[0];
       var out = ph && ph.thumbnail_large ? {
-        url: RELAY ? RELAY + '/api/photoimg?u=' + encodeURIComponent(ph.thumbnail_large.src) : ph.thumbnail_large.src,
+        url: RELAY ? relayUrl('photoimg', '?u=' + encodeURIComponent(ph.thumbnail_large.src)) : ph.thumbnail_large.src,
         credit: ph.photographer || ''
       } : null;
       photoCache[key] = out;
@@ -968,15 +986,17 @@
     if (RELAY || RELAY_CHECKED) return Promise.resolve();
     RELAY_CHECKED = true;
     // le site peut être dans un sous-dossier (github.io/mon-site/) : on part de son adresse
-    var base = location.href.split('?')[0].split('#')[0].replace(/[^/]*$/, '');
-    var url = base + 'api/point/' + state.center.lat.toFixed(2) + '/' + state.center.lon.toFixed(2) + '/10';
-    return fetch(url, { method: 'GET' })
-      .then(function (r) {
-        if (r.ok || r.status === 429) { RELAY = base.replace(/\/$/, ''); return; }
-        // pas de relais ici : on n'insiste plus, on interroge les services en direct
-        RELAY_OFF = true;
-      })
-      .catch(function () { RELAY_OFF = true; });
+    var base = location.href.split('?')[0].split('#')[0].replace(/[^/]*$/, '').replace(/\/$/, '');
+    var probe = '/point/' + state.center.lat.toFixed(2) + '/' + state.center.lon.toFixed(2) + '/10';
+    function tryApi() { return fetch(base + '/api' + probe).then(function (r) { return r.status; }).catch(function () { return 0; }); }
+    function tryPlain() { return fetch(base + probe).then(function (r) { return r.status; }).catch(function () { return 0; }); }
+    return tryApi().then(function (st) {
+      if (st === 200 || st === 429) { RELAY = base; RELAY_HAS_API = true; return; }
+      return tryPlain().then(function (st2) {
+        if (st2 === 200 || st2 === 429) { RELAY = base; RELAY_HAS_API = false; return; }
+        RELAY_OFF = true; // aucun relais : on interroge les services en direct
+      });
+    });
   }
 
   map.on('load', function () {
