@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#05070a">
+<title>Skyradar — les avions au-dessus de toi</title>
+<link rel="stylesheet" href="vendor/maplibre.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="map"></div>
+<div id="vignette"></div>
+
+<header id="top">
+  <div class="brand"><span class="dot"></span>SKYRADAR</div>
+  <div class="tools">
+    <span id="loc-label" class="loc">—</span>
+    <button id="btn-locate" class="ib" title="Ma position (G)">◎</button>
+    <button id="btn-focus" class="ib on" title="Caméra sur l'avion le plus proche (K)">◉</button>
+    <button id="btn-full" class="ib" title="Plein écran (F)">⛶</button>
+    <button id="btn-config" class="ib" title="Réglages (C)">⚙</button>
+  </div>
+</header>
+
+<div id="banner" class="hidden"></div>
+
+<div id="alert">
+  <span class="a-ic">!</span>
+  <span class="a-txt"><b id="a-code">7700</b><small id="a-label">urgence</small></span>
+  <button id="a-close" class="ib small" title="Ignorer">✕</button>
+</div>
+
+<section id="readout">
+  <div class="big"><span id="count">0</span><span class="unit">avions</span></div>
+  <div id="count-sub" class="sub">dans le rayon</div>
+  <div class="stats">
+    <div><span id="stat-family">0</span><small id="stat-family-label">A320</small></div>
+    <div><span id="stat-nearest">—</span><small>le plus proche</small></div>
+    <div><span id="stat-maxalt">—</span><small>plus haut</small></div>
+  </div>
+</section>
+
+<section id="focus" class="hidden">
+  <div class="f-head"><span class="live"><i></i>caméra</span><span id="f-state">avion le plus proche</span></div>
+  <div class="f-body">
+    <div id="f-photo" class="photo"><span class="ph-txt">—</span></div>
+    <div class="f-id">
+      <div id="f-callsign">—</div>
+      <div id="f-meta"></div>
+    </div>
+  </div>
+  <div class="f-rows">
+    <div><small>Distance</small><b id="f-dist">—</b></div>
+    <div><small>Altitude</small><b id="f-alt">—</b></div>
+    <div><small>Vitesse</small><b id="f-speed">—</b></div>
+  </div>
+</section>
+
+<section id="radar"><canvas id="radar-canvas" width="360" height="360"></canvas></section>
+
+<aside id="list" class="panel">
+  <div class="p-head"><span id="list-title">À portée</span><button id="list-close" class="ib small">✕</button></div>
+  <ol id="list-items"></ol>
+</aside>
+
+<aside id="detail" class="panel hidden">
+  <button id="detail-close" class="ib small abs">✕</button>
+  <div id="d-photo" class="photo"><span class="ph-txt">Recherche d'une photo…</span></div>
+  <div id="d-callsign" class="d-callsign">—</div>
+  <div id="d-type-line" class="d-type"></div>
+  <div class="d-grid">
+    <div><small>Type</small><b id="d-type">—</b></div>
+    <div><small>Immat.</small><b id="d-reg">—</b></div>
+    <div><small>Altitude</small><b id="d-alt">—</b></div>
+    <div><small>Vitesse</small><b id="d-speed">—</b></div>
+    <div><small>Cap</small><b id="d-hdg">—</b></div>
+    <div><small>Distance</small><b id="d-dist">—</b></div>
+    <div><small>Montée</small><b id="d-rate">—</b></div>
+    <div><small>Transpondeur</small><b id="d-squawk">—</b></div>
+  </div>
+  <div class="d-actions">
+    <button id="d-follow">Suivre</button>
+    <button id="d-photo-btn" title="Autre photo">↻</button>
+  </div>
+</aside>
+
+<footer id="bottom">
+  <div class="src">
+    <span id="status-dot" class="dot-status"></span>
+    <span id="status-text">connexion…</span>
+    <span class="sep">·</span>
+    <span id="source-text">—</span>
+    <span class="sep">·</span>
+    <span id="clock">--:--:--</span>
+  </div>
+  <div class="legend">
+    <span><i class="lg fam"></i>famille</span>
+    <span><i class="lg other"></i>autres</span>
+    <span><i class="lg trail"></i>trace</span>
+  </div>
+</footer>
+
+<div id="config" class="overlay hidden">
+  <div class="dialog">
+    <div class="d-head"><h2>Réglages</h2><button id="config-close" class="ib">✕</button></div>
+
+    <div class="section">Position &amp; radar</div>
+    <label class="field full"><span>Localisation</span>
+      <div class="row"><input id="search-input" type="text" placeholder="ville, adresse, aéroport…" autocomplete="off"><button id="btn-search" class="btn">Chercher</button></div>
+      <div id="search-results" class="results"></div>
+    </label>
+    <label class="field"><span>Rayon : <b id="radius-value">—</b></span><input id="radius-input" type="range" min="10" max="400" step="10"></label>
+    <label class="field"><span>Altitude minimale : <b id="minalt-value">—</b></span><input id="minalt-input" type="range" min="0" max="40000" step="1000"></label>
+    <label class="field check"><input id="chk-click" type="checkbox"><span>Cliquer sur la carte déplace le radar</span></label>
+    <label class="field check"><input id="chk-ground" type="checkbox"><span>Masquer les avions au sol</span></label>
+    <label class="field check"><input id="chk-dimming" type="checkbox"><span>Atténuer l'interface au repos</span></label>
+
+    <div class="section">Caméra</div>
+    <label class="field check"><input id="chk-focus" type="checkbox"><span>Suivre l'avion le plus proche</span></label>
+    <label class="field"><span>Zoom : <b id="focus-zoom-value">—</b></span><input id="focus-zoom" type="range" min="8" max="14" step="0.5"></label>
+
+    <div class="section">Affichage</div>
+    <label class="field check"><input id="chk-labels" type="checkbox"><span>Indicatifs sur la carte</span></label>
+    <div class="field full"><span>Traces de vol</span>
+      <div class="seg" id="seg-trail"><button data-trail="0">Aucune</button><button data-trail="12">12</button><button data-trail="30">30</button><button data-trail="80">80</button></div>
+    </div>
+    <label class="field"><span>Opacité au repos : <b id="dim-value">—</b></span><input id="dim-input" type="range" min="10" max="100" step="5"></label>
+
+    <div class="section">Mouvement</div>
+    <label class="field check"><input id="chk-smooth" type="checkbox"><span>Glissement doux des avions</span></label>
+    <label class="field"><span>Durée du glissement : <b id="smooth-value">—</b></span><input id="smooth-input" type="range" min="1500" max="8000" step="500"></label>
+
+    <div class="section">Données</div>
+    <label class="field"><span>Actualisation : <b id="poll-value">—</b></span><input id="poll-input" type="range" min="5" max="60" step="5"></label>
+    <div class="field full"><span>Démo (sans Internet)</span>
+      <div class="seg" id="seg-demo"><button data-demo="off">Réel</button><button data-demo="on">Démo</button></div>
+    </div>
+
+    <div class="section">Alertes</div>
+    <label class="field check full"><input id="chk-emerg" type="checkbox"><span>Suivre les transpondeurs d'alerte (7700, 7600, 7500)</span></label>
+    <label class="field"><span>Fin d'alerte après : <b id="emerg-clear-value">—</b></span><input id="emerg-clear" type="range" min="30" max="300" step="30"></label>
+    <div class="field"><span>Portée</span>
+      <div class="seg" id="seg-emerg"><button data-emerg="eu">Europe</button><button data-emerg="world">Monde</button></div>
+    </div>
+
+    <p class="hint">Appui long / clic droit sur la carte pour déplacer le radar, touche <b>M</b> puis clic pour choisir. Touches : <b>K</b> caméra · <b>C</b> réglages · <b>L</b> liste · <b>F</b> plein écran · <b>G</b> ma position.</p>
+  </div>
+</div>
+
+<script src="vendor/maplibre.js"></script>
+<script src="config.js"></script>
+<script src="relay.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
