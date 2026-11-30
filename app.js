@@ -188,6 +188,19 @@
       : 'https://opendata.adsb.fi/api/v2/lat/' + center.lat.toFixed(4) + '/lon/' + center.lon.toFixed(4) + '/dist/' + nm;
     return q(u).then(function (j) { return readAdsbAc(j.aircraft || j.ac || [], center); });
   }
+  // ADSB.fi via un proxy CORS public (l'API directe n'envoie pas d'en-tête CORS)
+  function srcAdsbFiProxy(center, nm) {
+    var u = RELAY ? RELAY + '/api/fi/' + center.lat.toFixed(4) + '/' + center.lon.toFixed(4) + '/' + nm
+      : 'https://api.codetabs.com/v1/proxy?quest=' + encodeURIComponent(
+          'https://opendata.adsb.fi/api/v2/lat/' + center.lat.toFixed(4) + '/lon/' + center.lon.toFixed(4) + '/dist/' + nm);
+    return q(u, 14000).then(function (j) { return readAdsbAc(j.aircraft || j.ac || [], center); });
+  }
+  // Airplanes.live (même format que ADSB.lol)
+  function srcAirplanes(center, nm) {
+    var u = RELAY ? RELAY + '/api/alive/' + center.lat.toFixed(4) + '/' + center.lon.toFixed(4) + '/' + nm
+      : 'https://api.airplanes.live/v2/point/' + center.lat.toFixed(4) + '/' + center.lon.toFixed(4) + '/' + nm;
+    return q(u).then(function (j) { return readAdsbAc(j.ac || [], center); });
+  }
   // OpenSky
   function srcOpenSky(center, radiusKm) {
     var dLat = radiusKm / 111;
@@ -212,8 +225,9 @@
 
   // Chaque source a un état : repos jusqu'à telle heure si quota atteint
   var SOURCES = [
-    { key: 'adsb.fi', label: 'ADSB.fi', fn: srcAdsbFi, rest: 0, restMs: 45000, ok: 0, fail: 0 },
     { key: 'adsb.lol', label: 'ADSB.lol', fn: srcAdsbLol, rest: 0, restMs: 60000, ok: 0, fail: 0 },
+    { key: 'airplanes', label: 'Airplanes.live', fn: srcAirplanes, rest: 0, restMs: 60000, ok: 0, fail: 0 },
+    { key: 'adsb.fi', label: 'ADSB.fi', fn: srcAdsbFiProxy, rest: 0, restMs: 45000, ok: 0, fail: 0 },
     { key: 'opensky', label: 'OpenSky', fn: srcOpenSky, rest: 0, restMs: 180000, ok: 0, fail: 0 }
   ];
 
