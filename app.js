@@ -234,7 +234,7 @@
   function orderSources() {
     // la dernière qui a marché d'abord, puis celles qui ne sont pas au repos
     return SOURCES.slice().sort(function (a, b) {
-      var ra = a.rest > now() ? 1 : 0, rb = b.rest > now() ? 1 : 0;
+      var ra = (a.dead || a.rest > now()) ? 1 : 0, rb = (b.dead || b.rest > now()) ? 1 : 0;
       if (ra !== rb) return ra - rb;
       return (b.ok - a.ok) || (a.fail - b.fail);
     });
@@ -278,9 +278,12 @@
         });
         if (!okCount) {
           s.fail++;
-          // le relais local ne répond pas : on repasse en direct
-          if (RELAY && lastErr && (lastErr.name === 'TypeError' || lastErr.status === 404)) { RELAY = ''; RELAY_OFF = true; }
-          var quota = lastErr && (lastErr.quota || lastErr.status === 429);
+          var code = lastErr && lastErr.status;
+          // cette source n'existe pas dans le relais (404) : on l'écarte pour de bon
+          if (code === 404) { s.dead = true; s.rest = now() + 3600000; }
+          // le relais ne répond pas du tout : on repasse en direct pour les autres sources
+          if (RELAY && lastErr && lastErr.name === 'TypeError') { RELAY = ''; RELAY_OFF = true; }
+          var quota = lastErr && (lastErr.quota || code === 429);
           if (quota) s.rest = now() + s.restMs;
           errors.push(lastErr || new Error(s.label + ' injoignable'));
           return tryNext(i + 1);
