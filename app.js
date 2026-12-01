@@ -130,7 +130,7 @@
     if (CFG.relay) return CFG.relay;
     var r = localStorage.getItem('skyradar.relay');
     if (r) return r;
-    if (window.SKYRADAR_RELAY) return window.SKYRADAR_RELAY;
+    if (window.SKYRADAR_RELAY) return ''; // décidé par la sonde (relayCandidates)
     // servi par notre propre serveur (ou par Netlify) : le relais est sur la même adresse
     if (location.protocol === 'http:' || location.protocol === 'https:') {
       if (/^(127\.0\.0\.1|localhost)$/.test(location.hostname)) return '';
@@ -141,8 +141,9 @@
   var RELAY_CHECKED = false;
   var RELAY_HAS_API = null; // le relais attend-il /api/... ? (Cloudflare oui, Netlify non)
   function relayUrl(route, qs) {
-    var pre = RELAY_HAS_API === false ? '' : '/api';
-    return RELAY + pre + '/' + route + (qs || '');
+    var t = (RELAY_BASES && RELAY_BASES[0]) || null;
+    if (!t) return null;
+    return t.base + t.pre + '/' + route + (qs || '');
   }
   var RELAY_OFF = false;
 
@@ -161,7 +162,8 @@
   }
 
   function apiPoint(lat, lon, nm) {
-    if (RELAY) return relayUrl('point/' + lat + '/' + lon + '/' + nm);
+    var ru = relayUrl('point/' + lat + '/' + lon + '/' + nm);
+    if (ru) return ru;
     return 'https://api.adsb.lol/v2/point/' + lat + '/' + lon + '/' + nm;
   }
 
@@ -189,21 +191,20 @@
   }
   // ADSB.fi (même format)
   function srcAdsbFi(center, nm) {
-    var u = RELAY ? relayUrl('fi/' + center.lat.toFixed(4) + '/' + center.lon.toFixed(4) + '/' + nm)
-      : 'https://opendata.adsb.fi/api/v2/lat/' + center.lat.toFixed(4) + '/lon/' + center.lon.toFixed(4) + '/dist/' + nm;
+    var u = relayUrl('fi/' + center.lat.toFixed(4) + '/' + center.lon.toFixed(4) + '/' + nm) ||
+      ('https://opendata.adsb.fi/api/v2/lat/' + center.lat.toFixed(4) + '/lon/' + center.lon.toFixed(4) + '/dist/' + nm);
     return q(u).then(function (j) { return readAdsbAc(j.aircraft || j.ac || [], center); });
   }
   // ADSB.fi via un proxy CORS public (l'API directe n'envoie pas d'en-tête CORS)
   function srcAdsbFiProxy(center, nm) {
-    var u = RELAY ? relayUrl('fi/' + center.lat.toFixed(4) + '/' + center.lon.toFixed(4) + '/' + nm)
-      : 'https://api.codetabs.com/v1/proxy?quest=' + encodeURIComponent(
-          'https://opendata.adsb.fi/api/v2/lat/' + center.lat.toFixed(4) + '/lon/' + center.lon.toFixed(4) + '/dist/' + nm);
+    var u = relayUrl('fi/' + center.lat.toFixed(4) + '/' + center.lon.toFixed(4) + '/' + nm) ||
+      ('https://opendata.adsb.fi/api/v2/lat/' + center.lat.toFixed(4) + '/lon/' + center.lon.toFixed(4) + '/dist/' + nm);
     return q(u, 14000).then(function (j) { return readAdsbAc(j.aircraft || j.ac || [], center); });
   }
   // Airplanes.live (même format que ADSB.lol)
   function srcAirplanes(center, nm) {
-    var u = RELAY ? relayUrl('alive/' + center.lat.toFixed(4) + '/' + center.lon.toFixed(4) + '/' + nm)
-      : 'https://api.airplanes.live/v2/point/' + center.lat.toFixed(4) + '/' + center.lon.toFixed(4) + '/' + nm;
+    var u = relayUrl('alive/' + center.lat.toFixed(4) + '/' + center.lon.toFixed(4) + '/' + nm) ||
+      ('https://api.airplanes.live/v2/point/' + center.lat.toFixed(4) + '/' + center.lon.toFixed(4) + '/' + nm);
     return q(u).then(function (j) { return readAdsbAc(j.ac || [], center); });
   }
   // OpenSky
@@ -212,7 +213,7 @@
     var dLon = radiusKm / (111 * Math.max(0.2, Math.cos(toRad(center.lat))));
     var qs = '?lamin=' + (center.lat - dLat).toFixed(3) + '&lomin=' + (center.lon - dLon).toFixed(3) +
       '&lamax=' + (center.lat + dLat).toFixed(3) + '&lomax=' + (center.lon + dLon).toFixed(3);
-    var u = RELAY ? relayUrl('states', qs) : 'https://opensky-network.org/api/states/all' + qs;
+    var u = relayUrl('states', qs) || ('https://opensky-network.org/api/states/all' + qs);
     return q(u, 14000).then(function (j) {
       var out = [];
       (j.states || []).forEach(function (s) {
@@ -287,7 +288,7 @@
           // cette source n'existe pas dans le relais (404) : on l'écarte pour de bon
           if (code === 404) { s.dead = true; s.rest = now() + 3600000; }
           // le relais ne répond pas du tout : on repasse en direct pour les autres sources
-          if (RELAY && lastErr && lastErr.name === 'TypeError') { RELAY = ''; RELAY_OFF = true; }
+          if (lastErr && lastErr.name === 'TypeError' && !okCount) { /* le relais ne répond pas : source suivante */ }
           var quota = lastErr && (lastErr.quota || code === 429);
           if (quota) s.rest = now() + s.restMs;
           errors.push(lastErr || new Error(s.label + ' injoignable'));
@@ -717,11 +718,11 @@
     box.innerHTML = '<span class="ph-txt">Recherche d\'une photo…</span>';
     var path = p.reg ? 'reg/' + p.reg : (p.id ? 'hex/' + p.id : '');
     if (!path) { photoCache[key] = null; paintPhoto(box, null, p); return; }
-    var url = RELAY ? relayUrl('photo/' + path) : 'https://api.planespotters.net/pub/photos/' + path;
+    var url = relayUrl('photo/' + path) || ('https://api.planespotters.net/pub/photos/' + path);
     q(url, 9000).then(function (j) {
       var ph = (j.photos || [])[0];
       var out = ph && ph.thumbnail_large ? {
-        url: RELAY ? relayUrl('photoimg', '?u=' + encodeURIComponent(ph.thumbnail_large.src)) : ph.thumbnail_large.src,
+        url: relayUrl('photoimg', '?u=' + encodeURIComponent(ph.thumbnail_large.src)) || ph.thumbnail_large.src,
         credit: ph.photographer || ''
       } : null;
       photoCache[key] = out;
@@ -982,29 +983,35 @@
 
   /* ---------------- démarrage ---------------- */
   // si le site est servi avec ses routes /api, on passe par elles (pas de CORS)
-  function detectRelay() {
-    if (RELAY || RELAY_CHECKED) return Promise.resolve();
-    RELAY_CHECKED = true;
+  // Le relais, c'est le site lui-même. Netlify : /.netlify/functions/relay/<route>
+  // (pas de /api). Cloudflare : /api/<route>. Ailleurs : appels directs.
+  var RELAY_BASES = null; // null = pas encore déterminé
+  function relayCandidates() {
     var base = location.href.split('?')[0].split('#')[0].replace(/[^/]*$/, '').replace(/\/$/, '');
+    var list = [];
+    if (window.SKYRADAR_RELAY) list.push({ base: window.SKYRADAR_RELAY, pre: '' });
+    list.push({ base: base + '/.netlify/functions/relay', pre: '' });
+    list.push({ base: base, pre: '' });
+    list.push({ base: base, pre: '/api' });
+    return list;
+  }
+  // on essaie une route réelle ; le premier qui répond 200/429 gagne
+  function pickRelay() {
+    if (RELAY_BASES) return Promise.resolve(RELAY_BASES);
     var p = '/point/' + state.center.lat.toFixed(2) + '/' + state.center.lon.toFixed(2) + '/10';
-    // les adresses possibles du relais, dans l'ordre où on les essaie
-    var tries = [
-      { base: base, pre: '' },            // Netlify : /point/... à la racine du site
-      { base: base, pre: '/api' },        // Cloudflare : /api/point/...
-      { base: base + '/.netlify/functions/relay', pre: '' } // Netlify : chemin complet de la fonction
-    ];
+    var list = relayCandidates();
     var i = 0;
     function step() {
-      if (i >= tries.length) { RELAY_OFF = true; return; }
-      var t = tries[i++];
+      if (i >= list.length) { RELAY_BASES = []; RELAY_OFF = true; return []; }
+      var t = list[i++];
       return fetch(t.base + t.pre + p).then(function (r) {
-        // 404 = pas ce chemin ; 200/429 = c'est le relais (429 = source en quota)
-        if (r.ok || r.status === 429) { RELAY = t.base; RELAY_HAS_API = t.pre === '/api'; return; }
+        if (r.ok || r.status === 429) { RELAY_BASES = [t]; return [t]; }
         return step();
       }).catch(function () { return step(); });
     }
     return step();
   }
+  function detectRelay() { return pickRelay(); }
 
   map.on('load', function () {
     addLayers();
@@ -1017,7 +1024,7 @@
       setStatus('warn', 'avions mémorisés — mise à jour…');
     }
     syncConfigUI();
-    detectRelay().then(update);
+    detectRelay().then(function () { return update(); });
     scanEmergencies();
   });
 
